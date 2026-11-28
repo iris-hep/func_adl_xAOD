@@ -85,6 +85,9 @@ class event_collection_coder(ABC):
 
         # Fill in the CPP block next.
         r = cpp_ast.CPPCodeValue()
+        r.is_event_collection = isinstance(
+            md.container_type, event_collection_collection_container
+        )
         r.args = [
             "collection_name",
         ]
@@ -94,7 +97,7 @@ class event_collection_coder(ABC):
         self.get_running_code_CPPCodeValue(r, md)
         r.result = "result"
 
-        if issubclass(type(md.container_type), event_collection_collection_container):
+        if r.is_event_collection:
             r.result_rep = lambda scope: crep.cpp_collection(unique_name(md.name.lower()), scope=scope, collection_type=md.container_type)  # type: ignore
         else:
             r.result_rep = lambda scope: crep.cpp_variable(

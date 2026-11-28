@@ -33,6 +33,9 @@ class CPPCodeValue(ast.AST):
     """
 
     def __init__(self):
+        # True for a collection retrieved through the backend's event store.
+        self.is_event_collection = False
+
         # Files that need to be included at the top of the generated C++ file
         self.include_files = []
 

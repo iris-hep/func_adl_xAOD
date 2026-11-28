@@ -844,7 +844,7 @@ class query_ast_visitor(FuncADLNodeVisitor, ABC):
         crep.set_rep(node, v)
 
     def _get_projection_reps(self, values: List[ast.expr]) -> List[crep.cpp_rep_base]:
-        """Generate adjacent projections of a shared filtered sequence in one loop."""
+        """Generate adjacent projections of a shared source in one loop."""
 
         def projection_source(value: ast.expr) -> Optional[ast.expr]:
             if not isinstance(value, ast.Call) or not is_call_of(value, "Select"):
@@ -852,14 +852,18 @@ class query_ast_visitor(FuncADLNodeVisitor, ABC):
             if len(value.args) != 2:
                 return None
             source, selector = value.args
-            if not isinstance(source, ast.Call) or not is_call_of(source, "Where"):
+            if not isinstance(source, ast.Call):
                 return None
-            if len(source.args) != 2:
+            if is_call_of(source, "Where") and len(source.args) == 2:
+                expressions = (source.args[1], selector)
+            elif isinstance(source.func, cpp_ast.CPPCodeValue) and source.func.is_event_collection:
+                expressions = (selector,)
+            else:
                 return None
             # Injected C++ can have side effects that depend on evaluation order.
             if any(
                 isinstance(node, cpp_ast.CPPCodeValue)
-                for expression in (source.args[1], selector)
+                for expression in expressions
                 for node in ast.walk(expression)
             ):
                 return None
