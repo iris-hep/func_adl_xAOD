@@ -115,6 +115,10 @@ These are inline functions - they are placed inline in the code, surrounded by a
 outside, and expected to be set somewhere inside the block. This mechanism can also specify a method. In that case
 the optional parameter `instance_obj` should be specified.
 
+Inline C++ values are idempotent within an event. The same inputs must return the
+same value, and evaluation must leave query-visible state unchanged. The backend
+may evaluate these expressions in a different order or reuse an earlier result.
+
 | Key | Description | Example |
 | ------------ | ------------ | --------------|
 | metadata_type | The metadata type | `"add_cpp_function"` |

@@ -1,8 +1,101 @@
 import pytest
 
+import func_adl_xAOD.common.cpp_types as ctyp
 from tests.atlas.xaod.utils import atlas_xaod_dataset
 from tests.utils.general import get_lines_of_code
-from tests.utils.locators import find_line_with, find_open_blocks
+from tests.utils.locators import find_line_numbers_with, find_line_with, find_open_blocks
+
+
+@pytest.fixture
+def filtered_jets():
+    ctyp.add_method_type_info(
+        "xAOD::Jet",
+        "JetTracks",
+        ctyp.collection(
+            ctyp.terminal("xAOD::Track", p_depth=1),
+            "std::vector<xAOD::Track>",
+            p_depth=1,
+        ),
+    )
+    return atlas_xaod_dataset(qastle_roundtrip=True).Select(
+        "lambda e: e.Jets('AntiKt4EMTopoJets').Where(lambda j: j.pt() > 30000)"
+    )
+
+
+@pytest.mark.parametrize("filter_tracks", ["", ".Where(lambda t: t.pt() > 500)"])
+def test_nested_projections_share_inner_loop(filtered_jets, filter_tracks):
+    query = filtered_jets.Select(
+        f"lambda jets: jets.Select(lambda j: j.JetTracks('fork'){filter_tracks})"
+    ).Select(
+        """lambda tracks: {
+            'pt': tracks.Select(lambda ts: ts.Select(lambda t: t.pt())),
+            'eta': tracks.Select(lambda ts: ts.Select(lambda t: t.eta())),
+        }"""
+    )
+    lines = get_lines_of_code(query.value())
+    outer, inner = find_line_numbers_with("for (auto &&", lines)
+    assert "JetTracks(" in lines[inner]
+    track_filter = find_line_numbers_with(">500", lines)
+    assert len(track_filter) == bool(filter_tracks)
+
+    # Each jet gets its own pair of vectors, including when no track passes.
+    # Both scalars append inside the shared loop in the order of its input.
+    for column, accessor in (("pt", "->pt()"), ("eta", "->eta()")):
+        fill = find_line_with(f"_{column}", lines)
+        vector = lines[fill].split(".push_back(")[1].split(")")[0]
+        declaration = find_line_with(f" {vector};", lines)
+        append = find_line_with(f"{vector}.push_back(", lines)
+        assert accessor in lines[append]
+        assert find_open_blocks(lines[:declaration]) == find_open_blocks(lines[:fill])
+        assert lines[outer] in find_open_blocks(lines[:fill])
+        assert lines[inner] not in find_open_blocks(lines[:fill])
+        assert lines[inner] in find_open_blocks(lines[:append])
+        if track_filter:
+            assert lines[track_filter[0]] in find_open_blocks(lines[:append])
+
+
+def test_nested_projections_keep_independent_collections(filtered_jets):
+    query = filtered_jets.Select("""lambda jets: {
+            'pt': jets.Select(lambda j: j.JetTracks('fork').Select(lambda t: t.pt())),
+            'eta': jets.Select(lambda j: j.JetTracks('fork').Select(lambda t: t.eta())),
+        }""")
+    lines = get_lines_of_code(query.value())
+    assert len(find_line_numbers_with("->JetTracks(", lines)) == 2
+
+
+@pytest.mark.parametrize("filter_tracks", ["", ".Where(lambda t: track_pt(t) > 500)"])
+def test_nested_projections_share_inner_loop_with_injected_cpp(filtered_jets, filter_tracks):
+    query = (
+        filtered_jets.MetaData(
+            {
+                "metadata_type": "add_cpp_function",
+                "name": "track_pt",
+                "code": ["double result = track->pt()"],
+                "result": "result",
+                "include_files": [],
+                "arguments": ["track"],
+                "return_type": "double",
+            }
+        )
+        .Select(f"lambda jets: jets.Select(lambda j: j.JetTracks('fork'){filter_tracks})")
+        .Select("""lambda tracks: {
+                'pt': tracks.Select(lambda ts: ts.Select(lambda t: track_pt(t))),
+                'eta': tracks.Select(lambda ts: ts.Select(lambda t: t.eta())),
+            }""")
+    )
+    lines = get_lines_of_code(query.value())
+    outer, inner = find_line_numbers_with("for (auto &&", lines)
+    assert "->JetTracks(" in lines[inner]
+    for column in ("pt", "eta"):
+        append = next(i for i, line in enumerate(lines) if line.lstrip().startswith(f"_{column}"))
+        vector = lines[append].split(".push_back(")[1].split(")")[0]
+        fill = find_line_with(f"{vector}.push_back(", lines)
+        assert lines[inner] in find_open_blocks(lines[:fill])
+        assert lines[outer] in find_open_blocks(lines[:append])
+        assert lines[inner] not in find_open_blocks(lines[:append])
+    helper = find_line_with("double result = ", lines)
+    assert lines[inner] in find_open_blocks(lines[:helper])
+    assert len(find_line_numbers_with(">500", lines)) == bool(filter_tracks)
 
 
 @pytest.mark.parametrize("qastle_roundtrip", [False, True])

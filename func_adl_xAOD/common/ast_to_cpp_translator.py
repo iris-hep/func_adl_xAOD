@@ -843,6 +843,100 @@ class query_ast_visitor(FuncADLNodeVisitor, ABC):
         v = self.get_rep(node.value)  # type: ignore
         crep.set_rep(node, v)
 
+    @staticmethod
+    def _nested_projection_source(value: ast.expr) -> Optional[Tuple[int, str, int, str]]:
+        """Identify copies of a bound inner collection and its optional filter."""
+        projection = cast(ast.Call, value)
+        outer_selector = projection.args[1]
+        if not isinstance(outer_selector, ast.Lambda):
+            return None
+        inner = outer_selector.body
+        if (
+            not isinstance(inner, ast.Call)
+            or not is_call_of(inner, "Select")
+            or len(inner.args) != 2
+        ):
+            return None
+        source, selector = inner.args
+        # This handles two levels of iteration. More complex inner selectors
+        # continue to use their own traversal.
+        if not isinstance(selector, ast.Lambda) or any(
+            isinstance(node, ast.Lambda) for node in ast.walk(selector.body)
+        ):
+            return None
+
+        predicate_origin, predicate_key = 0, ""
+        if isinstance(source, ast.Call) and is_call_of(source, "Where"):
+            if len(source.args) != 2:
+                return None
+            source, predicate = source.args
+            if not isinstance(predicate, ast.Lambda) or len(predicate.args.args) != 1:
+                return None
+            predicate_origin = getattr(predicate, "_projection_origin", 0)
+            arg = predicate.args.args[0].arg
+            # An injected method stores its receiver outside the AST fields.
+            if not predicate_origin or any(
+                isinstance(node, FunctionAST)
+                or (isinstance(node, ast.Name) and node.id != arg)
+                or (
+                    isinstance(node, cpp_ast.CPPCodeValue)
+                    and node.replacement_instance_obj is not None
+                    and node.replacement_instance_obj[1] != arg
+                )
+                for node in ast.walk(predicate.body)
+            ):
+                return None
+            predicate_key = ast.dump(predicate)
+
+        if not isinstance(source, ast.Call) or not isinstance(source.func, ast.Attribute):
+            return None
+        receiver = source.func.value
+        if (
+            len(outer_selector.args.args) != 1
+            or not isinstance(receiver, ast.Name)
+            or receiver.id != outer_selector.args.args[0].arg
+            or source.keywords
+            or not all(isinstance(arg, ast.Constant) for arg in source.args)
+        ):
+            return None
+        origin = getattr(source, "_projection_origin", None)
+        if origin is None:
+            return None
+        args_key = ast.dump(ast.Tuple(elts=source.args, ctx=ast.Load()))
+        return origin, args_key, predicate_origin, predicate_key
+
+    def _select_projection_group(
+        self, projections: List[ast.expr], outer: crep.cpp_sequence
+    ) -> List[crep.cpp_sequence]:
+        """Lower matching inner projections using the same inner iterator."""
+        result = []
+        for source, group in groupby(projections, key=self._nested_projection_source):
+            siblings = [cast(ast.Call, projection) for projection in group]
+            inner = None
+            for projection in siblings:
+                self._gc.set_scope(outer.scope())
+                if source is None or len(siblings) == 1:
+                    result.append(self.call_Select(projection, projection.args, outer))
+                    continue
+
+                selector = cast(ast.Lambda, projection.args[1])
+                inner_projection = cast(ast.Call, selector.body)
+                with stack_frame(self._arg_stack):
+                    self._arg_stack.define_name(
+                        selector.args.args[0].arg, outer.sequence_value().as_ast()
+                    )
+                    if inner is None:
+                        inner = self.as_sequence(inner_projection.args[0])
+                    self._gc.set_scope(inner.scope())
+                    value = self.call_Select(inner_projection, inner_projection.args, inner)
+
+                rep = crep.cpp_sequence(
+                    value, outer.iterator_value(), self._gc.current_scope(), projection
+                )
+                crep.set_rep(projection, rep)
+                result.append(rep)
+        return result
+
     def _get_projection_reps(self, values: List[ast.expr]) -> List[crep.cpp_rep_base]:
         """Generate adjacent projections of a shared source in one loop."""
 
@@ -870,11 +964,7 @@ class query_ast_visitor(FuncADLNodeVisitor, ABC):
                 result.extend(self.get_rep(value, retain_scope=True) for value in projections)
                 continue
 
-            sequence = self.as_sequence(source)
-            for value in projections:
-                self._gc.set_scope(sequence.scope())
-                projection = cast(ast.Call, value)
-                result.append(self.call_Select(projection, projection.args, sequence))
+            result.extend(self._select_projection_group(projections, self.as_sequence(source)))
             self._gc.set_scope(enclosing_scope)
 
         return result

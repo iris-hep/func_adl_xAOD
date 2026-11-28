@@ -29,6 +29,10 @@ class CPPCodeValue(ast.AST):
     to generate AST code, like a method call. Then place this AST in place of the function.
     The back-end will then do the rendering using the information included below.
 
+    A `CPPCodeValue` is idempotent within an event. Evaluating it with the same
+    inputs returns the same value and leaves query-visible state unchanged.
+    The backend may reorder evaluations or reuse a result.
+
     TODO: This should be a dataclass!
     """
 
