@@ -95,12 +95,27 @@ def test_shared_unfiltered_muon_segments_use_one_loop(qastle_roundtrip):
     assert loop not in find_open_blocks(lines[: find_line_with("->Fill()", lines)])
 
 
-def test_independent_unfiltered_collection_calls_are_not_fused():
-    result = atlas_xaod_dataset().Select("""lambda e: {
+@pytest.mark.parametrize(
+    ("eta_source", "expected_loops"),
+    [
+        ("e.Jets('AntiKt4EMTopoJets')", 1),
+        ("e.Jets('AntiKt4EMPFlowJets')", 2),
+        ("e.Muons('AntiKt4EMTopoJets')", 2),
+    ],
+)
+def test_unfiltered_collection_calls_share_only_the_same_store_collection(
+    eta_source, expected_loops
+):
+    result = atlas_xaod_dataset().Select(f"""lambda e: {{
             'pt': [j.pt() for j in e.Jets('AntiKt4EMTopoJets')],
-            'eta': [j.eta() for j in e.Jets('AntiKt4EMTopoJets')],
-        }""").value()
-    assert sum("for (auto &&" in line for line in get_lines_of_code(result)) == 2
+            'eta': [j.eta() for j in {eta_source}],
+        }}""").value()
+    lines = get_lines_of_code(result)
+    loops = [line for line in lines if "for (auto &&" in line]
+    assert len(loops) == expected_loops
+    assert sum("evtStore()->retrieve(" in line for line in lines) == expected_loops
+    for column, loop in zip(("_pt", "_eta"), (loops[0], loops[-1])):
+        assert loop in find_open_blocks(lines[: find_line_with(column, lines)])
 
 
 def test_unfiltered_projections_share_loop_with_injected_cpp():
