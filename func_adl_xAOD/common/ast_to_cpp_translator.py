@@ -931,7 +931,7 @@ class query_ast_visitor(FuncADLNodeVisitor, ABC):
                     value = self.call_Select(inner_projection, inner_projection.args, inner)
 
                 rep = crep.cpp_sequence(
-                    value, outer.iterator_value(), self._gc.current_scope(), projection
+                    value, outer.iterator_value(), self._gc.current_scope(), outer.node()
                 )
                 crep.set_rep(projection, rep)
                 result.append(rep)
@@ -1487,8 +1487,11 @@ class query_ast_visitor(FuncADLNodeVisitor, ABC):
         new_sequence_value = cast(crep.cpp_value, self.get_rep(c))
 
         # We need to build a new sequence.
+        # Nested output filling uses this node to find the loop that owns the vectors.
+        # For a fused projection, use the source that actually opened the shared loop.
+        sequence_node = node if sequence is None else seq.node()
         rep = crep.cpp_sequence(
-            new_sequence_value, seq.iterator_value(), self._gc.current_scope(), node
+            new_sequence_value, seq.iterator_value(), self._gc.current_scope(), sequence_node
         )
 
         crep.set_rep(node, rep)

@@ -7,7 +7,7 @@ from tests.utils.locators import find_line_numbers_with, find_line_with, find_op
 
 
 @pytest.fixture
-def filtered_jets():
+def jet_tracks():
     ctyp.add_method_type_info(
         "xAOD::Jet",
         "JetTracks",
@@ -17,6 +17,10 @@ def filtered_jets():
             p_depth=1,
         ),
     )
+
+
+@pytest.fixture
+def filtered_jets(jet_tracks):
     return atlas_xaod_dataset(qastle_roundtrip=True).Select(
         "lambda e: e.Jets('AntiKt4EMTopoJets').Where(lambda j: j.pt() > 30000)"
     )
@@ -61,6 +65,29 @@ def test_nested_projections_keep_independent_collections(filtered_jets):
         }""")
     lines = get_lines_of_code(query.value())
     assert len(find_line_numbers_with("->JetTracks(", lines)) == 2
+
+
+def test_nested_projections_of_repeated_event_lookup_use_shared_outer_scope(jet_tracks):
+    query = atlas_xaod_dataset(qastle_roundtrip=True).Select("""lambda e: {
+        'jet_pt': [j.pt() for j in e.Jets('AntiKt4EMTopoJets')],
+        'track_pt': [[t.pt() for t in j.JetTracks('fork') if t.pt() > 500]
+                     for j in e.Jets('AntiKt4EMTopoJets')],
+        'track_eta': [[t.eta() for t in j.JetTracks('fork') if t.pt() > 500]
+                      for j in e.Jets('AntiKt4EMTopoJets')],
+    }""")
+    lines = get_lines_of_code(query.value())
+    outer, inner_pt, inner_eta = find_line_numbers_with("for (auto &&", lines)
+    assert "->JetTracks(" in lines[inner_pt]
+    assert "->JetTracks(" in lines[inner_eta]
+    assert len(find_line_numbers_with("evtStore()->retrieve(", lines)) == 1
+    for column, inner in (("track_pt", inner_pt), ("track_eta", inner_eta)):
+        output = find_line_with(f"_{column}", lines)
+        vector = lines[output].split(".push_back(")[1].split(")")[0]
+        declaration = find_line_with(f" {vector};", lines)
+        append = find_line_with(f"{vector}.push_back(", lines)
+        assert find_open_blocks(lines[:declaration]) == find_open_blocks(lines[:output])
+        assert lines[outer] in find_open_blocks(lines[:declaration])
+        assert lines[inner] in find_open_blocks(lines[:append])
 
 
 @pytest.mark.parametrize("filter_tracks", ["", ".Where(lambda t: track_pt(t) > 500)"])
