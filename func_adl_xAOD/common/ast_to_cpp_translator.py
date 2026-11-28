@@ -852,22 +852,15 @@ class query_ast_visitor(FuncADLNodeVisitor, ABC):
             if len(value.args) != 2:
                 return None
             source, selector = value.args
-            if not isinstance(source, ast.Call):
-                return None
-            if is_call_of(source, "Where") and len(source.args) == 2:
-                expressions = (source.args[1], selector)
-            elif isinstance(source.func, cpp_ast.CPPCodeValue) and source.func.is_event_collection:
-                expressions = (selector,)
-            else:
-                return None
-            # Injected C++ can have side effects that depend on evaluation order.
-            if any(
-                isinstance(node, cpp_ast.CPPCodeValue)
-                for expression in expressions
-                for node in ast.walk(expression)
+            if isinstance(source, ast.Call) and (
+                isinstance(source.func, cpp_ast.CPPCodeValue) and source.func.is_event_collection
             ):
+                return source if isinstance(selector, ast.Lambda) else None
+            if not isinstance(source, ast.Call) or not is_call_of(source, "Where"):
                 return None
-            return source
+            if len(source.args) != 2:
+                return None
+            return source if isinstance(selector, ast.Lambda) else None
 
         enclosing_scope = self._gc.current_scope()
         result: List[crep.cpp_rep_base] = []

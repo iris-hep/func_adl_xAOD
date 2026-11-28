@@ -103,7 +103,7 @@ def test_independent_unfiltered_collection_calls_are_not_fused():
     assert sum("for (auto &&" in line for line in get_lines_of_code(result)) == 2
 
 
-def test_unfiltered_projection_with_injected_cpp_is_not_fused():
+def test_unfiltered_projections_share_loop_with_injected_cpp():
     result = (
         atlas_xaod_dataset()
         .MetaData(
@@ -124,4 +124,8 @@ def test_unfiltered_projection_with_injected_cpp_is_not_fused():
         }""")
         .value()
     )
-    assert sum("for (auto &&" in line for line in get_lines_of_code(result)) == 2
+    lines = get_lines_of_code(result)
+    (loop,) = [line for line in lines if "for (auto &&" in line]
+    for code in ("double result = ", "_pt", "_eta"):
+        index = next(i for i, line in enumerate(lines) if line.lstrip().startswith(code))
+        assert loop in find_open_blocks(lines[:index])
