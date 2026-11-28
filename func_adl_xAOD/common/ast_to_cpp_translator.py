@@ -2,6 +2,7 @@ import ast
 import json
 import logging
 from abc import ABC, abstractmethod
+from itertools import groupby
 from typing import Any, Dict, List, Optional, Type, Union, cast
 
 import func_adl_xAOD.common.cpp_ast as cpp_ast
@@ -10,7 +11,7 @@ import func_adl_xAOD.common.cpp_types as ctyp
 import func_adl_xAOD.common.result_ttree as rh
 import func_adl_xAOD.common.statement as statement
 from func_adl.ast.call_stack import argument_stack, stack_frame
-from func_adl.ast.func_adl_ast_utils import FuncADLNodeVisitor, function_call
+from func_adl.ast.func_adl_ast_utils import FuncADLNodeVisitor, function_call, is_call_of
 from func_adl.util_ast import lambda_unwrap
 from func_adl_xAOD.common.cpp_functions import FunctionAST
 from func_adl_xAOD.common.cpp_vars import unique_name
@@ -842,6 +843,46 @@ class query_ast_visitor(FuncADLNodeVisitor, ABC):
         v = self.get_rep(node.value)  # type: ignore
         crep.set_rep(node, v)
 
+    def _get_projection_reps(self, values: List[ast.expr]) -> List[crep.cpp_rep_base]:
+        """Generate adjacent projections of a shared filtered sequence in one loop."""
+
+        def projection_source(value: ast.expr) -> Optional[ast.expr]:
+            if not isinstance(value, ast.Call) or not is_call_of(value, "Select"):
+                return None
+            if len(value.args) != 2:
+                return None
+            source, selector = value.args
+            if not isinstance(source, ast.Call) or not is_call_of(source, "Where"):
+                return None
+            if len(source.args) != 2:
+                return None
+            # Injected C++ can have side effects that depend on evaluation order.
+            if any(
+                isinstance(node, cpp_ast.CPPCodeValue)
+                for expression in (source.args[1], selector)
+                for node in ast.walk(expression)
+            ):
+                return None
+            return source
+
+        enclosing_scope = self._gc.current_scope()
+        result: List[crep.cpp_rep_base] = []
+        # The simplifier preserves node identity when a query binds and reuses a source.
+        for source, group in groupby(values, key=projection_source):
+            projections = list(group)
+            if source is None or len(projections) == 1:
+                result.extend(self.get_rep(value, retain_scope=True) for value in projections)
+                continue
+
+            sequence = self.as_sequence(source)
+            for value in projections:
+                self._gc.set_scope(sequence.scope())
+                projection = cast(ast.Call, value)
+                result.append(self.call_Select(projection, projection.args, sequence))
+            self._gc.set_scope(enclosing_scope)
+
+        return result
+
     def visit_Tuple(self, tuple_node):
         r"""
         Process a tuple. We visit each component of it, and build up a representation from each result.
@@ -851,7 +892,7 @@ class query_ast_visitor(FuncADLNodeVisitor, ABC):
         crep.set_rep(
             tuple_node,
             crep.cpp_tuple(
-                tuple(self.get_rep(e, retain_scope=True) for e in tuple_node.elts),
+                tuple(self._get_projection_reps(tuple_node.elts)),
                 self._gc.current_scope(),
             ),
         )
@@ -869,10 +910,7 @@ class query_ast_visitor(FuncADLNodeVisitor, ABC):
                 "The python construction of adding a dictionary into another dictionary is not supported ({1: 10, **old_dict})"
             )
 
-        values = {
-            k: self.get_rep(v, retain_scope=True)
-            for k, v in zip(node.keys, node.values)
-        }
+        values = dict(zip(node.keys, self._get_projection_reps(node.values)))
         crep.set_rep(node, crep.cpp_dict(values, self._gc.current_scope()))
 
     def visit_List(self, list_node):
@@ -884,7 +922,7 @@ class query_ast_visitor(FuncADLNodeVisitor, ABC):
         crep.set_rep(
             list_node,
             crep.cpp_tuple(
-                tuple(self.get_rep(e, retain_scope=True) for e in list_node.elts),
+                tuple(self._get_projection_reps(list_node.elts)),
                 self._gc.current_scope(),
             ),
         )
@@ -1271,16 +1309,21 @@ class query_ast_visitor(FuncADLNodeVisitor, ABC):
         self._gc.pop_scope()
         return crep.get_rep(node)
 
-    def call_Select(self, node: ast.Call, args: List[ast.arg]):
+    def call_Select(
+        self,
+        node: ast.Call,
+        args: List[ast.AST],
+        sequence: Optional[crep.cpp_sequence] = None,
+    ) -> crep.cpp_sequence:
         "Transform the iterable from one form to another"
 
         assert len(args) == 2
-        source = args[0]
+        source = cast(ast.expr, args[0])
         selection = args[1]
         assert isinstance(selection, ast.Lambda)
 
         # Make sure we are in a loop
-        seq = self.as_sequence(source)  # type: ignore
+        seq = sequence if sequence is not None else self.as_sequence(source)
 
         # Simulate this as a "call"
         c = ast.Call(
