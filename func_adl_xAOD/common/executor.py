@@ -168,6 +168,14 @@ class executor(ABC):
         combined_extended_md: Dict[str, Any] = dict(self._extended_md)
         combined_extended_md.update(self._found_extended_md)
         cpp_functions = process_metadata(meta_data, combined_extended_md)
+        # Lambda composition copies member calls and predicates. Keep their
+        # origin so nested projection fusion can distinguish a shared source
+        # from equivalent expressions written independently.
+        for node in ast.walk(a):
+            if isinstance(node, ast.Lambda) or (
+                isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            ):
+                node._projection_origin = id(node)  # type: ignore[attr-defined]
         a = change_extension_functions_to_calls(
             a,
             default_list_of_functions
