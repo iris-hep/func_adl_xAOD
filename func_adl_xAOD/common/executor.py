@@ -22,6 +22,7 @@ from func_adl.ast.aggregate_shortcuts import aggregate_node_transformer
 from func_adl.ast.func_adl_ast_utils import (
     change_extension_functions_to_calls,
     default_list_of_functions,
+    is_call_of,
 )
 from func_adl.ast.function_simplifier import simplify_chained_calls
 from func_adl.ast import extract_metadata
@@ -32,6 +33,16 @@ from func_adl_xAOD.common.util_scope import top_level_scope
 ExecutionInfo = namedtuple(
     "ExecutionInfo", "result_rep output_path main_script all_filenames"
 )
+
+
+class _count_aggregate_transformer(aggregate_node_transformer):
+    """Keep the origin of counts available to the C++ comparison visitor."""
+
+    def visit_Call(self, node: ast.Call) -> ast.AST:
+        result = super().visit_Call(node)
+        if len(node.args) == 1 and (is_call_of(node, "Count") or is_call_of(node, "len")):
+            result._from_count = True
+        return result
 
 
 class _cpp_source_emitter:
@@ -162,7 +173,7 @@ class executor(ABC):
             default_list_of_functions
             + ["ThenBy", "ThenByDescending", "Last", "Skip", "Take"],
         )
-        a = aggregate_node_transformer().visit(a)
+        a = _count_aggregate_transformer().visit(a)
         a = simplify_chained_calls().visit(a)
         a = find_known_functions().visit(a)
 

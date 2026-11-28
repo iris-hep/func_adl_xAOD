@@ -1025,13 +1025,80 @@ class query_ast_visitor(FuncADLNodeVisitor, ABC):
         # Done, the result is the rep of this node!
         crep.set_rep(node, result)
 
+    def _try_emit_existence_check(self, source: ast.expr) -> Optional[crep.cpp_value]:
+        """Test a raw collection with a filter in a traversal owned by this check."""
+        if not (
+            isinstance(source, ast.Call) and is_call_of(source, "Where") and len(source.args) == 2
+        ):
+            return None
+
+        collection_node, predicate = source.args
+        if not isinstance(collection_node, ast.Call) or not isinstance(
+            collection_node.func, (ast.Attribute, cpp_ast.CPPCodeValue)
+        ):
+            return None
+        if not isinstance(predicate, ast.Lambda):
+            return None
+        # Keep the count implementation for nested query operators and opaque C++.
+        if any(
+            isinstance(part, ast.Call) and not isinstance(part.func, (ast.Attribute, FunctionAST))
+            for part in ast.walk(predicate.body)
+        ):
+            return None
+
+        scope = self._gc.current_scope()
+        collection = self.get_rep(collection_node)
+        if (
+            not isinstance(collection, crep.cpp_collection)
+            or self._gc.get_rep(collection) is not None
+            or self._gc.current_scope().frame_statements(-1) is not scope.frame_statements(-1)
+        ):
+            return None
+
+        bool_type = ctyp.terminal("bool")
+        found = crep.cpp_variable(
+            unique_name("found"), scope, bool_type, crep.cpp_value("false", scope, bool_type)
+        )
+        self._gc.declare_variable(found)
+        # Do not enter this loop in the representation cache. Later consumers
+        # may reuse the raw collection, but cannot reuse this traversal.
+        sequence = self.make_sequence_from_collection(collection, collection_node)
+        predicate_call = ast.Call(
+            func=lambda_unwrap(predicate),
+            args=[sequence.iterator_value().as_ast()],
+            keywords=[],
+        )
+        condition = self.get_rep(predicate_call)
+        predicate_scope = self._gc.current_scope()
+        self._gc.add_statement(statement.iftest(condition))
+        self._gc.add_statement(statement.set_var(found, crep.cpp_value("true", scope, bool_type)))
+        # A predicate that entered a new scope may have started another loop.
+        if predicate_scope.frame_statements(-1) is sequence.scope().frame_statements(-1):
+            self._gc.add_statement(statement.arbitrary_statement("break;"))
+        self._gc.set_scope(scope)
+        return found
+
     def visit_Compare(self, node):
         "A compare between two things. Python supports more than that, but not implemented yet."
         if len(node.ops) != 1:
             raise RuntimeError("Do not support 1 < a < 10 comparisons yet!")
 
+        right_node = node.comparators[0]
+        if (
+            isinstance(node.ops[0], ast.Gt)
+            and isinstance(right_node, ast.Constant)
+            and type(right_node.value) is int
+            and right_node.value == 0
+            and is_call_of(node.left, "Aggregate")
+            and getattr(node.left, "_from_count", False)
+        ):
+            found = self._try_emit_existence_check(node.left.args[0])
+            if found is not None:
+                crep.set_rep(node, found)
+                return
+
         left = cast(crep.cpp_value, self.get_rep(node.left))
-        right = cast(crep.cpp_value, self.get_rep(node.comparators[0]))
+        right = cast(crep.cpp_value, self.get_rep(right_node))
 
         r = crep.cpp_value(
             f"({left.as_cpp()}{compare_operations[type(node.ops[0])]}{right.as_cpp()})",  # type: ignore
