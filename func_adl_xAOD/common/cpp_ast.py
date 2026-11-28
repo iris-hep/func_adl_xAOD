@@ -4,7 +4,7 @@
 import ast
 from dataclasses import dataclass
 import re
-from typing import Callable, Dict, List, Optional, cast
+from typing import Callable, Dict, List, Optional, Tuple, cast
 
 import func_adl_xAOD.common.cpp_types as ctyp
 import func_adl_xAOD.common.statement as statements
@@ -33,6 +33,9 @@ class CPPCodeValue(ast.AST):
     """
 
     def __init__(self):
+        # The event collection specification and its literal store name.
+        self.event_collection_key: Optional[Tuple[int, str]] = None
+
         # Files that need to be included at the top of the generated C++ file
         self.include_files = []
 

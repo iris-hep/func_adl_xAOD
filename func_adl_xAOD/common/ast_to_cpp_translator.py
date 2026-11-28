@@ -3,7 +3,7 @@ import json
 import logging
 from abc import ABC, abstractmethod
 from itertools import groupby
-from typing import Any, Dict, List, Optional, Type, Union, cast
+from typing import Any, Dict, List, Optional, Tuple, Type, Union, cast
 
 import func_adl_xAOD.common.cpp_ast as cpp_ast
 import func_adl_xAOD.common.cpp_representation as crep
@@ -844,32 +844,28 @@ class query_ast_visitor(FuncADLNodeVisitor, ABC):
         crep.set_rep(node, v)
 
     def _get_projection_reps(self, values: List[ast.expr]) -> List[crep.cpp_rep_base]:
-        """Generate adjacent projections of a shared filtered sequence in one loop."""
+        """Generate adjacent projections of a shared source in one loop."""
 
-        def projection_source(value: ast.expr) -> Optional[ast.expr]:
+        def projection_source(value: ast.expr) -> Optional[Union[ast.expr, Tuple[int, str]]]:
             if not isinstance(value, ast.Call) or not is_call_of(value, "Select"):
                 return None
             if len(value.args) != 2:
                 return None
             source, selector = value.args
+            if isinstance(source, ast.Call) and isinstance(source.func, cpp_ast.CPPCodeValue):
+                return source.func.event_collection_key if isinstance(selector, ast.Lambda) else None
             if not isinstance(source, ast.Call) or not is_call_of(source, "Where"):
                 return None
             if len(source.args) != 2:
                 return None
-            # Injected C++ can have side effects that depend on evaluation order.
-            if any(
-                isinstance(node, cpp_ast.CPPCodeValue)
-                for expression in (source.args[1], selector)
-                for node in ast.walk(expression)
-            ):
-                return None
-            return source
+            return source if isinstance(selector, ast.Lambda) else None
 
         enclosing_scope = self._gc.current_scope()
         result: List[crep.cpp_rep_base] = []
-        # The simplifier preserves node identity when a query binds and reuses a source.
-        for source, group in groupby(values, key=projection_source):
+        # Match bound filters by AST identity and event collections by their store key.
+        for source_key, group in groupby(values, key=projection_source):
             projections = list(group)
+            source = None if source_key is None else cast(ast.Call, projections[0]).args[0]
             if source is None or len(projections) == 1:
                 result.extend(self.get_rep(value, retain_scope=True) for value in projections)
                 continue
