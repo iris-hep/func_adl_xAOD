@@ -21,12 +21,14 @@ import jinja2
 from func_adl.ast.aggregate_shortcuts import aggregate_node_transformer
 from func_adl.ast.func_adl_ast_utils import (
     change_extension_functions_to_calls,
-    default_list_of_functions,
     is_call_of,
 )
 from func_adl.ast.function_simplifier import simplify_chained_calls
 from func_adl.ast import extract_metadata
-from func_adl_xAOD.common.ast_to_cpp_translator import query_ast_visitor
+from func_adl_xAOD.common.ast_to_cpp_translator import (
+    extension_functions,
+    query_ast_visitor,
+)
 from func_adl_xAOD.common.cpp_functions import find_known_functions
 from func_adl_xAOD.common.util_scope import top_level_scope
 
@@ -176,11 +178,7 @@ class executor(ABC):
                 isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
             ):
                 node._projection_origin = id(node)  # type: ignore[attr-defined]
-        a = change_extension_functions_to_calls(
-            a,
-            default_list_of_functions
-            + ["ThenBy", "ThenByDescending", "Last", "Skip", "Take"],
-        )
+        a = change_extension_functions_to_calls(a, extension_functions)
         a = _count_aggregate_transformer().visit(a)
         a = simplify_chained_calls().visit(a)
         a = find_known_functions().visit(a)
