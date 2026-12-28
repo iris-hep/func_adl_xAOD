@@ -6,6 +6,7 @@ import pytest
 from func_adl import Range
 
 from func_adl_xAOD.atlas.xaod.executor import atlas_xaod_executor
+from func_adl_xAOD.common.ast_to_cpp_translator import xAODTranslationError
 from func_adl_xAOD.common.math_utils import DeltaR
 from tests.atlas.xaod.utils import atlas_xaod_dataset, exe_from_qastle  # type: ignore
 from tests.utils.general import get_lines_of_code, print_lines  # type: ignore
@@ -39,6 +40,43 @@ def test_dict_output_fail_expansion():
         atlas_xaod_dataset().Select(
             lambda e: e.EventInfo("EventInfo").runNumber()
         ).Select(lambda e: {"run_number": e, **my_old_dict}).value()
+
+
+@pytest.mark.parametrize("roundtrip", [False, True])
+def test_misspelled_select_reports_method_name(roundtrip):
+    jets = atlas_xaod_dataset(qastle_roundtrip=roundtrip).Select(
+        lambda e: e.Jets("AnalysisJets")
+    )
+    with pytest.raises(xAODTranslationError) as error:
+        jets.Select(
+            lambda jets: {
+                "pt": jets.Select(lambda j: j.pt()),
+                "eta": jets.elect(lambda j: j.eta()),
+            }
+        ).value()
+
+    assert "'elect'" in str(error.value)
+    assert "Did you mean 'Select'?" in str(error.value)
+
+
+def test_unknown_lambda_method_without_a_close_match():
+    with pytest.raises(xAODTranslationError) as error:
+        atlas_xaod_dataset().Select(
+            lambda e: e.Jets("AnalysisJets").Unrelated(lambda j: j.pt())
+        ).value()
+
+    assert "'Unrelated'" in str(error.value)
+    assert "Did you mean" not in str(error.value)
+
+
+def test_similarly_named_cpp_method_without_a_lambda():
+    result = (
+        atlas_xaod_dataset()
+        .SelectMany(lambda e: e.Jets("AnalysisJets"))
+        .Select(lambda j: j.elect(1))
+        .value()
+    )
+    assert any("->elect(1)" in line for line in get_lines_of_code(result))
 
 
 def test_per_event_item():
