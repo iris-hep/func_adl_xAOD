@@ -2,6 +2,7 @@ import ast
 import json
 import logging
 from abc import ABC, abstractmethod
+from difflib import get_close_matches
 from itertools import groupby
 from typing import Any, Dict, List, Optional, Tuple, Type, Union, cast
 
@@ -11,7 +12,12 @@ import func_adl_xAOD.common.cpp_types as ctyp
 import func_adl_xAOD.common.result_ttree as rh
 import func_adl_xAOD.common.statement as statement
 from func_adl.ast.call_stack import argument_stack, stack_frame
-from func_adl.ast.func_adl_ast_utils import FuncADLNodeVisitor, function_call, is_call_of
+from func_adl.ast.func_adl_ast_utils import (
+    FuncADLNodeVisitor,
+    default_list_of_functions,
+    function_call,
+    is_call_of,
+)
 from func_adl.util_ast import lambda_unwrap
 from func_adl_xAOD.common.cpp_functions import FunctionAST
 from func_adl_xAOD.common.cpp_vars import unique_name
@@ -23,6 +29,15 @@ from func_adl_xAOD.common.util_scope import (
     top_level_scope,
 )
 from func_adl_xAOD.common.utils import most_accurate_type
+
+# Keep spelling suggestions in sync with the executor's extension method rewrite.
+extension_functions = default_list_of_functions + [
+    "ThenBy",
+    "ThenByDescending",
+    "Last",
+    "Skip",
+    "Take",
+]
 
 # Convert between Python comparisons and C++.
 compare_operations = {
@@ -700,6 +715,19 @@ class query_ast_visitor(FuncADLNodeVisitor, ABC):
         # method name we are going to be calling against.
         calling_against = self.get_rep(call_node.func.value)  # type: ignore
         function_name = call_node.func.attr  # type: ignore
+
+        # The executor has already rewritten recognized query methods. Visiting
+        # a leftover lambda as a C++ argument would fail on its unbound parameter.
+        args = call_node.args
+        if args and any(isinstance(arg, ast.Lambda) for arg in args):
+            message = f"Cannot translate method '{function_name}' with a lambda argument."
+            matches = get_close_matches(
+                function_name, extension_functions, n=1, cutoff=0.8
+            )
+            if matches and matches[0] != function_name:
+                message += f" Did you mean '{matches[0]}'?"
+            raise xAODTranslationError(message)
+
         if not isinstance(calling_against, crep.cpp_value):
             # We didn't use get_rep_value above because now we can make a better error message.
             raise ValueError(
@@ -712,7 +740,6 @@ class query_ast_visitor(FuncADLNodeVisitor, ABC):
         c_stub = crep.base_type_member_access(calling_against, m_info.deref_depth)
 
         # Support returned collections or values depending on the result type.
-        args = call_node.args
         v_name = f"{c_stub}{function_name}({','.join(self.get_rep(arg).as_cpp() for arg in args)})"  # type: ignore
         if isinstance(m_info.r_type, ctyp.collection):
             crep.set_rep(
