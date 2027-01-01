@@ -7,7 +7,7 @@ from func_adl_xAOD.common.event_collections import (
     event_collection_coder,
     event_collection_container,
 )
-from func_adl_xAOD.common.cpp_ast import CPPCodeValue, cpp_variable
+from func_adl_xAOD.common.cpp_ast import CPPCodeValue, cpp_variable, unparse
 from func_adl_xAOD.common.cpp_types import method_type_info
 
 from func_adl_xAOD.common.ast_to_cpp_translator import query_ast_visitor
@@ -103,6 +103,7 @@ def test_metadata_cpp_code():
     new_a1 = do_nothing_executor().apply_ast_transformations(a1)
 
     assert "CPPCodeValue" in ast.dump(new_a1)
+    assert unparse(new_a1) == "Select(ds, lambda e: MyDeltaR(1, 2, 3, 4))"
 
     call_obj = new_a1.args[1].body.func  # type: ignore
     assert isinstance(call_obj, CPPCodeValue)
@@ -184,6 +185,7 @@ def test_metadata_cpp_code_method(mocker):
     new_a1 = do_nothing_executor().apply_ast_transformations(a1)
 
     assert "CPPCodeValue" in ast.dump(new_a1)
+    assert unparse(new_a1) == "Select(ds, lambda e: e.MyDeltaR(1, 2, 3, 4))"
 
     call_obj = new_a1.args[1].body.func  # type: ignore
     assert isinstance(call_obj, CPPCodeValue)
@@ -310,6 +312,7 @@ def test_metadata_collection():
     new_a1 = do_nothing_executor().apply_ast_transformations(a1)
 
     assert "CPPCodeValue" in ast.dump(new_a1)
+    assert unparse(new_a1) == "Select(ds, lambda e: e.crazy('fork').pT())"
 
     call_obj = new_a1.args[1].body.func.value.func  # type: ignore
     assert isinstance(call_obj, CPPCodeValue)

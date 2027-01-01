@@ -95,11 +95,11 @@ def _is_format_request(a: ast.AST) -> bool:
     """
     if not isinstance(a, ast.Call):
         raise ValueError(
-            f"A func_adl ast must start with a function call. This does not: {ast.unparse(a)}"
+            f"A func_adl ast must start with a function call. This does not: {cpp_ast.unparse(a)}"
         )
     if not isinstance(a.func, ast.Name):
         raise ValueError(
-            f"A func_adl ast must start with a function call to something like Select or AsROOTTTree. This does not: {ast.unparse(a)}"
+            f"A func_adl ast must start with a function call to something like Select or AsROOTTTree. This does not: {cpp_ast.unparse(a)}"
         )
     return a.func.id == "ResultTTree"
 

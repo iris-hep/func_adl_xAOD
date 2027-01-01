@@ -254,7 +254,7 @@ class query_ast_visitor(FuncADLNodeVisitor, ABC):
         # If it didn't work, this is an internal error. But make the error message a bit nicer.
         if not hasattr(node, "rep"):
             raise RuntimeError(
-                f'Internal Error: attempted to get C++ representation for AST node "{ast.unparse(node)}", but failed.'
+                f'Internal Error: attempted to get C++ representation for AST node "{cpp_ast.unparse(node)}", but failed.'
             )
 
         return crep.get_rep(node)
@@ -449,7 +449,7 @@ class query_ast_visitor(FuncADLNodeVisitor, ABC):
 
         # If it isn't a sequence or a collection, then something has gone wrong.
         raise ValueError(
-            f"Unable to generate a sequence from the given AST. Either there is an internal error, or you are trying to manipulate a {str(rep)} ('{type(rep).__name__}') as a sequence (ast is: {ast.unparse(generation_ast)})"
+            f"Unable to generate a sequence from the given AST. Either there is an internal error, or you are trying to manipulate a {str(rep)} ('{type(rep).__name__}') as a sequence (ast is: {cpp_ast.unparse(generation_ast)})"
         )
 
     def visit_Call_Lambda(self, call_node: ast.Call):
@@ -767,7 +767,7 @@ class query_ast_visitor(FuncADLNodeVisitor, ABC):
             r = FuncADLNodeVisitor.visit_Call(self, call_node)
             if r is None and not hasattr(call_node, "rep"):
                 raise RuntimeError(
-                    f"Do not know how to call '{ast.unparse(call_node.func)}'"
+                    f"Do not know how to call '{cpp_ast.unparse(call_node.func)}'"
                 )
             if r is not None:
                 crep.set_rep(call_node, r)
@@ -1036,7 +1036,7 @@ class query_ast_visitor(FuncADLNodeVisitor, ABC):
 
         else:
             raise RuntimeError(
-                f"Do not know how to translate Binary operator {ast.unparse(node)}!"
+                f"Do not know how to translate Binary operator {cpp_ast.unparse(node)}!"
             )
 
     def visit_BinOp(self, node: ast.BinOp):
@@ -1064,7 +1064,7 @@ class query_ast_visitor(FuncADLNodeVisitor, ABC):
     def visit_UnaryOp(self, node: ast.UnaryOp):
         if type(node.op) not in _known_unary_operators:
             raise RuntimeError(
-                f"Do not know how to translate Unary operator {ast.unparse(node.op)}!"
+                f"Do not know how to translate Unary operator {cpp_ast.unparse(node.op)}!"
             )
 
         operand = cast(crep.cpp_value, self.get_rep(node.operand))
@@ -1591,7 +1591,7 @@ class query_ast_visitor(FuncADLNodeVisitor, ABC):
                     break
                 if len(source.args) != 2 or not isinstance(source.args[1], ast.Lambda):
                     raise ValueError(
-                        f"Ordering requires a source and key lambda - {ast.unparse(source)}"
+                        f"Ordering requires a source and key lambda - {cpp_ast.unparse(source)}"
                     )
                 orderings.insert(0, (source.args[1], operation.endswith("Descending")))
                 source = cast(ast.expr, source.args[0])
@@ -1600,7 +1600,7 @@ class query_ast_visitor(FuncADLNodeVisitor, ABC):
                     break
             if not primary_found:
                 raise ValueError(
-                    f"ThenBy must immediately follow an ordering operation - {ast.unparse(node)}"
+                    f"ThenBy must immediately follow an ordering operation - {cpp_ast.unparse(node)}"
                 )
 
         # Make sure we are in the source loop and compute the ordering key there.
@@ -1623,7 +1623,7 @@ class query_ast_visitor(FuncADLNodeVisitor, ABC):
             if not isinstance(key, crep.cpp_value) or isinstance(
                 key.cpp_type(), ctyp.collection
             ):
-                raise ValueError(f"Ordering requires scalar keys - {ast.unparse(node)}")
+                raise ValueError(f"Ordering requires scalar keys - {cpp_ast.unparse(node)}")
             sort_keys.append(key)
             key_scope_value = deepest_scope(key_scope_value, key)
         sort_key = sort_keys[0]
@@ -1782,7 +1782,7 @@ class query_ast_visitor(FuncADLNodeVisitor, ABC):
         """Filter a sequence by its position after any upstream filtering."""
         if len(args) != 2 or node.keywords:
             raise ValueError(
-                f"Skip/Take require a source and integer count - {ast.unparse(node)}"
+                f"Skip/Take require a source and integer count - {cpp_ast.unparse(node)}"
             )
         try:
             count = ast.literal_eval(args[1])
@@ -1790,7 +1790,7 @@ class query_ast_visitor(FuncADLNodeVisitor, ABC):
             count = None
         if type(count) is not int:
             raise ValueError(
-                f"Skip/Take require a literal integer count - {ast.unparse(node)}"
+                f"Skip/Take require a literal integer count - {cpp_ast.unparse(node)}"
             )
         seq = self.as_sequence(cast(ast.expr, args[0]))
         value = seq.sequence_value()
@@ -1799,7 +1799,7 @@ class query_ast_visitor(FuncADLNodeVisitor, ABC):
             and isinstance(value.cpp_type(), ctyp.collection)
         ):
             raise ValueError(
-                f"Skip/Take over sequence-valued items is unsupported - {ast.unparse(node)}"
+                f"Skip/Take over sequence-valued items is unsupported - {cpp_ast.unparse(node)}"
             )
         outside = seq.iterator_value().scope()[-1]
         index = crep.cpp_variable(
@@ -1839,7 +1839,7 @@ class query_ast_visitor(FuncADLNodeVisitor, ABC):
     def call_Last(self, node: ast.Call, args: List[ast.AST]):
         """Retain the last scalar/object value and expose it after the source loop."""
         if len(args) != 1 or node.keywords:
-            raise ValueError(f"Last requires one source - {ast.unparse(node)}")
+            raise ValueError(f"Last requires one source - {cpp_ast.unparse(node)}")
         seq = self.as_sequence(cast(ast.expr, args[0]))
         value = seq.sequence_value()
         if isinstance(value, crep.cpp_sequence) or (
@@ -1847,7 +1847,7 @@ class query_ast_visitor(FuncADLNodeVisitor, ABC):
             and isinstance(value.cpp_type(), ctyp.collection)
         ):
             raise ValueError(
-                f"Last over sequence-valued items is unsupported - {ast.unparse(node)}"
+                f"Last over sequence-valued items is unsupported - {cpp_ast.unparse(node)}"
             )
         outside = seq.iterator_value().scope()[-1]
         last_type = value.cpp_type()
@@ -1878,7 +1878,7 @@ class query_ast_visitor(FuncADLNodeVisitor, ABC):
         )
         failure.add_statement(
             statement.arbitrary_statement(
-                f'throw std::runtime_error({json.dumps("Last() called on an empty sequence - " + ast.unparse(node))});'
+                f'throw std::runtime_error({json.dumps("Last() called on an empty sequence - " + cpp_ast.unparse(node))});'
             )
         )
         outside.frame_statements(-1).add_statement(failure)
@@ -1942,7 +1942,7 @@ class query_ast_visitor(FuncADLNodeVisitor, ABC):
         )
         fail.add_statement(
             statement.arbitrary_statement(
-                f'throw std::runtime_error("First() called on an empty sequence ({ast.unparse(node)})");'
+                f'throw std::runtime_error("First() called on an empty sequence ({cpp_ast.unparse(node)})");'
             )
         )
         outside_block_scope.frame_statements(-1).add_statement(fail)

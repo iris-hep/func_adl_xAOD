@@ -40,6 +40,7 @@ def test_last_object_and_scalar():
         )
         assert any(
             "Last() called on an empty sequence" in line
+            and "e.Jets('AntiKt4EMTopoJets')" in line
             for line in get_lines_of_code(result)
         )
 

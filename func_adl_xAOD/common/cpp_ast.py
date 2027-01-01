@@ -2,6 +2,7 @@
 #
 # This is one mechanism to allow for a leaky abstraction.
 import ast
+import copy
 from dataclasses import dataclass
 import re
 from typing import Callable, Dict, List, Optional, Tuple, cast
@@ -37,6 +38,9 @@ class CPPCodeValue(ast.AST):
     """
 
     def __init__(self):
+        # Keep the callee out of _fields: query optimizations walk the lowered AST.
+        self.original_func: Optional[ast.expr] = None
+
         # The event collection specification and its literal store name.
         self.event_collection_key: Optional[Tuple[int, str]] = None
 
@@ -169,6 +173,25 @@ def build_CPPCodeValue(spec: CPPCodeSpecification, call_node: ast.Call) -> ast.C
     return call_node
 
 
+def unparse(node: ast.AST) -> str:
+    """Render a query for diagnostics without changing the tree used for code generation."""
+
+    def restore(value):
+        if isinstance(value, CPPCodeValue) and value.original_func is not None:
+            return value.original_func
+        if isinstance(value, list):
+            return [restore(item) for item in value]
+        if isinstance(value, ast.AST) and value._fields:
+            # Only copy AST fields, not attached C++ representations or scopes.
+            result = copy.copy(value)
+            for field, child in ast.iter_fields(value):
+                setattr(result, field, restore(child))
+            return result
+        return value
+
+    return ast.unparse(restore(node))
+
+
 class cpp_ast_finder(ast.NodeTransformer):
     r"""
     Look through the complete ast and replace method calls that are to a C++ plug in with a c++ ast
@@ -181,7 +204,11 @@ class cpp_ast_finder(ast.NodeTransformer):
     def try_call(self, name, node):
         "Try to use name to do the call. Returns (ok, result) monad"
         if name in self._method_names:
+            # The callback can replace node.func in place.
+            original_func = node.func
             cpp_call_ast = self._method_names[name](node)
+            if cpp_call_ast is not None and isinstance(cpp_call_ast.func, CPPCodeValue):
+                cpp_call_ast.func.original_func = original_func
             return (cpp_call_ast is not None, cpp_call_ast)
         return (False, None)
 
